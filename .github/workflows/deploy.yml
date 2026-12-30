@@ -1,19 +1,35 @@
-name: Build and Deploy
+name: Deploy to GitHub Pages
 
 on:
-  repository_dispatch:
-    types: [submodule-updated]
   push:
     branches: [main]
+  workflow_dispatch:
+  # 每天 UTC 0 点（北京时间早上 8 点）自动构建一次，检查子模块是否有新内容
+  schedule:
+    - cron: '0 0 * * *'
+  # 监听来自子仓库的 repository_dispatch 事件
+  repository_dispatch:
+    types: [submodule-updated]
+
+# GitHub Pages 部署所需权限
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只保留一个部署任务，新的 push 会取消进行中的旧任务
+concurrency:
+  group: 'pages'
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout parent
+      - name: Checkout
         uses: actions/checkout@v4
         with:
+          # 不在这里拉子模块，后面用显式命令初始化并拉到最新
           fetch-depth: 0
 
       - name: Pull latest submodule content
@@ -40,19 +56,48 @@ jobs:
           git -C src/blog rev-parse HEAD
           git -C src/blog rev-parse origin/main
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12
+      - name: Exclude template files from build
+        # 兜底：即使子模块里还有含 Templater 语法的模板文件，
+        # 也在构建前把它们移出 blog 扫描范围，避免 YAML 解析报错
+        run: |
+          find src/blog -type d -name "模板" -prune -exec rm -rf {} + 2>/dev/null || true
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: pnpm
+          cache: 'npm'
+
+      - name: Upgrade npm
+        run: npm install -g npm@11
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        # 优先用 npm ci 保证可复现；lock 文件不一致时回退到 npm install
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
-      - name: Build
-        run: pnpm build
+      - name: Clean VitePress cache
+        # 清理旧缓存和产物，避免 createContentLoader 复用已删除文件的解析结果
+        run: rm -rf .vitepress/cache .vitepress/dist
+
+      - name: Build with Vite
+        run: npm run build
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          # VitePress 默认输出目录
+          path: './.vitepress/dist'
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
