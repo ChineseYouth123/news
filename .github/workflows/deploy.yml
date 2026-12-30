@@ -21,13 +21,20 @@ jobs:
           fetch-depth: 0
 
       - name: Update submodule to latest
+        env:
+          PAT: ${{ secrets.PARENT_REPO_PAT }}
         run: |
+          # ✅ 将 PAT 注入 Git URL，解决子模块拉取认证问题
+          git config --global url."https://x-access-token:${PAT}@github.com/".insteadOf "https://github.com/"
+          # 如果子模块使用 SSH URL，取消下面这行的注释：
+          # git config --global url."https://x-access-token:${PAT}@github.com/".insteadOf "git@github.com:"
+
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          
+
           # 更新所有子模块到远程最新提交
           git submodule update --remote --merge
-          
+
           # 检查是否有变更，有则提交推送
           if ! git diff-index --quiet HEAD; then
             git add .
@@ -37,7 +44,7 @@ jobs:
             echo "✅ Submodule already up to date, no changes needed."
           fi
 
-  # Job 2: 标准 CI 流程
+  # Job 2: 标准 CI 流程（构建 + 测试）
   build:
     needs: [update-submodule]
     if: always() && (needs.update-submodule.result == 'success' || needs.update-submodule.result == 'skipped')
@@ -54,6 +61,7 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 12
+          # 如果 package.json 中已配置 packageManager 字段，请删除 version
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
