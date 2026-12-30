@@ -4,12 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-  # ✅ 接收子仓库的更新通知
   repository_dispatch:
     types: [submodule-updated]
 
 jobs:
-  # Job 1: 仅在收到子模块更新通知时执行，更新引用并推送
+  # Job 1: 仅在收到子模块更新通知时执行
   update-submodule:
     if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
@@ -17,18 +16,29 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.PARENT_REPO_PAT }} # 必须有写入权限才能推送
+          token: ${{ secrets.PARENT_REPO_PAT }}
           submodules: recursive
+          fetch-depth: 0
 
-      - name: Update Submodules
-        uses: adriangl/git-submodule-update@v1
-        with:
-          commit_message: "chore: auto update submodule from child repo"
-          push: true
+      - name: Update submodule to latest
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          
+          # 更新所有子模块到远程最新提交
+          git submodule update --remote --merge
+          
+          # 检查是否有变更，有则提交推送
+          if ! git diff-index --quiet HEAD; then
+            git add .
+            git commit -m "chore: auto update submodule from child repo"
+            git push
+          else
+            echo "✅ Submodule already up to date, no changes needed."
+          fi
 
-  # Job 2: 标准 CI 流程（构建 + 测试）
+  # Job 2: 标准 CI 流程
   build:
-    # ✅ 关键：如果是子模块更新触发的，等 update-submodule 完成后再运行
     needs: [update-submodule]
     if: always() && (needs.update-submodule.result == 'success' || needs.update-submodule.result == 'skipped')
     runs-on: ubuntu-latest
@@ -37,16 +47,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # ✅ 确保检出最新的子模块代码
           submodules: recursive
-          # 如果 update-submodule 刚推送了新提交，这里需要拉取最新
           fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 12
-          # 如果 package.json 中已配置 packageManager 字段，请删除 version
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -59,4 +66,3 @@ jobs:
 
       - name: Build
         run: pnpm build
-
