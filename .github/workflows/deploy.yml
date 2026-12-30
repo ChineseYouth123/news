@@ -1,67 +1,33 @@
-name: CI with Auto Submodule Update
+name: Build and Deploy
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   repository_dispatch:
     types: [submodule-updated]
+  push:
+    branches: [main]
 
 jobs:
-  # Job 1: 仅在收到子模块更新通知时执行
-  update-submodule:
-    if: github.event_name == 'repository_dispatch'
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout parent
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.PARENT_REPO_PAT }}
           submodules: recursive
           fetch-depth: 0
 
-      - name: Update submodule to latest
+      - name: Pull latest submodule content
         env:
           PAT: ${{ secrets.PARENT_REPO_PAT }}
         run: |
-          # ✅ 将 PAT 注入 Git URL，解决子模块拉取认证问题
           git config --global url."https://x-access-token:${PAT}@github.com/".insteadOf "https://github.com/"
-          # 如果子模块使用 SSH URL，取消下面这行的注释：
-          # git config --global url."https://x-access-token:${PAT}@github.com/".insteadOf "git@github.com:"
-
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-
-          # 更新所有子模块到远程最新提交
-          git submodule update --remote --merge
-
-          # 检查是否有变更，有则提交推送
-          if ! git diff-index --quiet HEAD; then
-            git add .
-            git commit -m "chore: auto update submodule from child repo"
-            git push
-          else
-            echo "✅ Submodule already up to date, no changes needed."
-          fi
-
-  # Job 2: 标准 CI 流程（构建 + 测试）
-  build:
-    needs: [update-submodule]
-    if: always() && (needs.update-submodule.result == 'success' || needs.update-submodule.result == 'skipped')
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
+          git submodule sync --recursive
+          git submodule update --remote --recursive
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 12
-          # 如果 package.json 中已配置 packageManager 字段，请删除 version
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
