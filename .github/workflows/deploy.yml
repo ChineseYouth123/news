@@ -9,11 +9,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout parent
         uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
 
       - name: Pull latest submodule content
@@ -21,8 +21,24 @@ jobs:
           PAT: ${{ secrets.PARENT_REPO_PAT }}
         run: |
           git config --global url."https://x-access-token:${PAT}@github.com/".insteadOf "https://github.com/"
+          git config --global url."https://x-access-token:${PAT}@github.com/".insteadOf "git@github.com:"
           git submodule sync --recursive
-          git submodule update --remote --recursive
+          git submodule update --init --recursive
+          git -C src/blog fetch origin main
+          git -C src/blog checkout -B main origin/main
+          git -C src/blog reset --hard origin/main
+
+      - name: Verify submodule state
+        run: |
+          echo "=== submodule status ==="
+          git submodule status --recursive
+          echo "=== submodule HEAD ==="
+          git -C src/blog log --oneline -1
+          echo "=== submodule remote main ==="
+          git -C src/blog log origin/main --oneline -1
+          echo "=== rev-parse compare ==="
+          git -C src/blog rev-parse HEAD
+          git -C src/blog rev-parse origin/main
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
